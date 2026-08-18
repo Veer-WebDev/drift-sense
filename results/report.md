@@ -1,36 +1,37 @@
 # Drift-Sense localization report
 
 Backend: **numpy**, 36 randomized cases, seed 20260818.
+Reference augmentation (rotation +/-3 deg, scale +/-5%): **ON** (robust multi-scale+multi-angle localizer).
 
 ## Confusion / success matrix (nominal search noise)
 
 | tolerance | hits | total | success rate |
 |-----------|------|-------|--------------|
-| <= 1 px | 35 | 36 | 97.2% |
-| <= 2 px | 35 | 36 | 97.2% |
-| <= 3 px | 35 | 36 | 97.2% |
-| <= 5 px | 35 | 36 | 97.2% |
+| <= 1 px | 36 | 36 | 100.0% |
+| <= 2 px | 36 | 36 | 100.0% |
+| <= 3 px | 36 | 36 | 100.0% |
+| <= 5 px | 36 | 36 | 100.0% |
 
-Median center error **0.36 px**
-(3.6 nm), mean 9.89 px,
-p90 0.58 px.
+Median center error **0.44 px**
+(4.4 nm), mean 0.43 px,
+p90 0.60 px.
 
 ## Compute time (1000x1000 localization)
 
-mean **178 ms**, median 173 ms,
-p90 198 ms.
+mean **4402 ms**, median 4199 ms,
+p90 5156 ms.
 
 ## Precision vs search-image noise
 
 | regime | <= 1px | <= 2px | <= 3px | <= 5px | median err (px) |
 |---|---|---|---|---|---|
-| clean | 100% | 100% | 100% | 100% | 0.21 |
-| nominal | 100% | 100% | 100% | 100% | 0.20 |
-| low_dose | 100% | 100% | 100% | 100% | 0.23 |
-| drift | 25% | 75% | 100% | 100% | 1.39 |
-| charging | 100% | 100% | 100% | 100% | 0.21 |
-| barrel | 25% | 25% | 25% | 33% | 7.22 |
-| worst | 0% | 25% | 33% | 42% | 7.15 |
+| clean | 100% | 100% | 100% | 100% | 0.41 |
+| nominal | 100% | 100% | 100% | 100% | 0.40 |
+| low_dose | 100% | 100% | 100% | 100% | 0.40 |
+| drift | 42% | 83% | 100% | 100% | 1.35 |
+| charging | 100% | 100% | 100% | 100% | 0.41 |
+| barrel | 0% | 0% | 0% | 0% | 135.07 |
+| worst | 0% | 0% | 0% | 0% | 16.59 |
 
 ![PR vs noise](pr_vs_noise.png)
 ![Error histogram](error_hist.png)
@@ -39,8 +40,8 @@ p90 198 ms.
 
 Under strong barrel distortion the search image is *geometrically warped*, not
 merely shifted, so rigid translation-only NCC cannot align the template. Worst
-case here (dram_loose): error **602 px**,
-GT=(875.7, 142.0), pred=(297.7, 311.9).
+case here (dram_1x): error **604 px**,
+GT=(566.2, 937.3), pred=(400.8, 356.1).
 The fix is a distortion-corrected or affine/log-polar matching stage (future work).
 
 ![Failure case](failure_case.png)

@@ -104,17 +104,26 @@ def main():
     ap.add_argument("--per-regime", type=int, default=12)
     ap.add_argument("--torch", action="store_true")
     ap.add_argument("--quick", action="store_true")
+    ap.add_argument("--augment", action="store_true",
+                    help="evaluate on rotation/scale-augmented references with "
+                         "the multi-scale+multi-angle robust localizer")
     args = ap.parse_args()
 
     os.makedirs(RESULTS, exist_ok=True)
     cfg = LocalizeConfig(use_torch=args.torch)
+    gen_kw = None
+    if args.augment:
+        cfg.scales = (0.90, 0.95, 1.0, 1.05, 1.10)
+        cfg.angles_deg = (-3.0, -1.5, 0.0, 1.5, 3.0)
+        gen_kw = dict(ref_rotation_deg_range=3.0, ref_scale_jitter=0.05)
 
     n = 12 if args.quick else args.n
     per = 6 if args.quick else args.per_regime
 
-    print(f"[1/3] fixed-regime evaluation: {n} cases (nominal noise)...")
+    print(f"[1/3] fixed-regime evaluation: {n} cases (nominal noise"
+          f"{', augmented' if args.augment else ''})...")
     results, summary = evaluate(n_cases=n, seed=args.seed, cfg=cfg,
-                                regime_name="nominal")
+                                regime_name="nominal", gen_params_kw=gen_kw)
     conf = summary["confusion"]
     print(f"      median err {summary['error_px']['median']:.2f}px  "
           f"mean {summary['error_px']['mean']:.2f}px  "
@@ -123,7 +132,8 @@ def main():
         print(f"      <= {tol:g}px : {conf[tol]['rate']*100:.1f}%")
 
     print(f"[2/3] precision-vs-noise sweep: {per} cases x {len(noise_regimes())} regimes...")
-    curve = precision_vs_noise(n_per_regime=per, seed=args.seed + 1, cfg=cfg)
+    curve = precision_vs_noise(n_per_regime=per, seed=args.seed + 1, cfg=cfg,
+                               gen_params_kw=gen_kw)
 
     print("[3/3] rendering plots + failure case...")
     plot_pr(curve, os.path.join(RESULTS, "pr_vs_noise.png"))
@@ -138,7 +148,10 @@ def main():
     worst_fail = None
     for i in range(max(per, 6)):
         preset = PRESETS[i % len(PRESETS)]
-        params = GenerationParams(search_noise=barrel_np)
+        fkw = dict(search_noise=barrel_np)
+        if gen_kw:
+            fkw.update(gen_kw)
+        params = GenerationParams(**fkw)
         s = generate_sample(preset, frng, params)
         r = localize(s["reference_img"], s["search_img"], cfg)
         gx, gy = s["gt_xy"]
@@ -151,6 +164,7 @@ def main():
 
     metrics = {
         "config": {"n_cases": n, "seed": args.seed, "backend": "torch" if args.torch else "numpy",
+                   "augment": bool(args.augment),
                    "presets": list(PRESETS), "tolerances_px": list(TOLERANCES_PX)},
         "fixed_regime_nominal": summary,
         "precision_vs_noise": curve,
@@ -165,6 +179,7 @@ def main():
     report = f"""# Drift-Sense localization report
 
 Backend: **{'torch' if args.torch else 'numpy'}**, {n} randomized cases, seed {args.seed}.
+Reference augmentation (rotation +/-3 deg, scale +/-5%): **{'ON' if args.augment else 'off'}**{' (robust multi-scale+multi-angle localizer)' if args.augment else ''}.
 
 ## Confusion / success matrix (nominal search noise)
 

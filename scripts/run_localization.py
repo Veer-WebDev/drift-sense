@@ -56,6 +56,7 @@ def main():
     cfg = LocalizeConfig(use_torch=args.torch)
     if args.multiscale:
         cfg.scales = (0.9, 0.95, 1.0, 1.05, 1.1)
+        cfg.angles_deg = (-3.0, -1.5, 0.0, 1.5, 3.0)
 
     if args.ref and args.search:
         ref = _load_gray(args.ref); srch = _load_gray(args.search)

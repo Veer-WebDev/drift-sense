@@ -17,23 +17,30 @@ re-center. This repo provides:
    per-image compute time, a precision-vs-noise sweep, and a documented failure
    case.
 
-## Results (36 randomized cases, nominal search noise)
+## Results (36 randomized cases, DRAM + FinFET, augmented references)
+
+Reference augmentation on (rotation +/-3 deg, scale +/-5%, plus blur), scored
+with the rotation/scale-robust multi-scale + multi-angle localizer:
 
 | tolerance | success rate |
 |-----------|--------------|
-| <= 1 px   | 97.2%        |
-| <= 2 px   | 97.2%        |
-| <= 3 px   | 97.2%        |
-| <= 5 px   | 97.2%        |
+| <= 1 px   | 100%         |
+| <= 2 px   | 100%         |
+| <= 3 px   | 100%         |
+| <= 5 px   | 100%         |
 
-Median center error **0.36 px = 3.6 nm**; compute **~175 ms** per 1000x1000
-localization on CPU (numpy FFT). Full report in [`results/report.md`](results/report.md).
+Median center error **0.44 px = 4.4 nm** (p90 0.60 px). The robust localizer runs
+25 FFT-NCC passes (5 scales x 5 angles) at **~4.4 s** per 1000x1000 pair on CPU;
+the single-pass rigid localizer (no augmentation) is **~175 ms** at
+**97% within 1px, median 0.36 px**. Full report in
+[`results/report.md`](results/report.md).
 
 ![Precision vs noise](results/pr_vs_noise.png)
 
-The one sub-1px miss is a reference window cropped hard against the image edge;
-under strong **barrel distortion** the rigid translation model breaks (documented
-below), which is the honest limitation of a translation-only matcher.
+Honest degradation: accuracy holds through clean / low-dose / charging noise, but
+raster **drift** softens sub-pixel accuracy (100% within 3 px, 42% within 1 px) and
+strong non-rigid **barrel distortion** breaks the translation model entirely
+(documented failure case below).
 
 ![Failure case](results/failure_case.png)
 
@@ -67,36 +74,50 @@ and small-rotation drift.
 pip install -r requirements.txt
 
 # 1. generate a dataset (images + ground_truth.csv)
-python scripts/generate_dataset.py --n 30 --out data/dataset --seed 42 --preview
+#    --arch dram|finfet|both   choose architecture family (default both)
+#    augmentation: blur is always on; add rotation / scale jitter to the reference
+python scripts/generate_dataset.py --n 30 --out data/dataset --arch both \
+    --rotation-deg 3 --scale-jitter 0.05 --seed 42 --preview
 
-# 2. localize every pair and score against ground truth
+# 2. localize a single pair -> prints "x,y" and nothing else (the scoring entry point)
+python inference.py path/to/reference.png path/to/search.png
+#   ... rotation/scale-robust (multi-scale + multi-angle NCC):  add --robust
+#   ... GPU NCC:                                                add --torch
+
+# 2b. or batch-score a whole dataset against ground truth
 python scripts/run_localization.py --data data/dataset --out results/predictions.csv
-#   ... or a single pair:
-python scripts/run_localization.py --ref path/to/ref.png --search path/to/search.png
-#   ... GPU NCC:            add --torch
-#   ... zoom-drift robust:  add --multiscale
+#   ... zoom/rotation-drift robust:  add --multiscale
 
 # 3. full evaluation report (confusion matrix, timing, PR-vs-noise, failure case)
-python scripts/evaluate.py --n 36 --per-regime 12      # add --quick for a fast run
+python scripts/evaluate.py --n 36 --per-regime 12 --augment   # --quick for a fast run
 ```
+
+`inference.py` is the **standalone scoring script**: it takes exactly a reference
+path and a search path, imports only from `src/`, needs no edits, and writes a
+single `x,y` line (`[0,0]` at the top-left) to stdout.
+
 
 ## Layout
 
 ```
+inference.py        STANDALONE scoring script: reference_path search_path -> "x,y"
 src/
   patterns.py       DRAM / FinFET layout presets + fine-canvas renderer
   sem_imaging.py    8-stage physically-motivated SEM imaging model (cited)
-  pipeline.py       generate_sample(): (reference, search, gt_xy, gt_box)
+  pipeline.py       generate_sample(): (reference, search, gt_xy, gt_box);
+                    blur + rotation + scale augmentation of the reference
   localize.py       FFT-NCC localizer (numpy + torch), subpixel + tie-break
   evaluate.py       confusion matrix, timing, precision-vs-noise harness
 scripts/
-  generate_dataset.py   write image pairs + ground_truth.csv
+  generate_dataset.py   write image pairs + ground_truth.csv (--arch, augmentation)
   run_localization.py   run localizer over a dataset or a single pair
   evaluate.py           produce results/report.md + plots + metrics.json
+  make_slides.py        build the 9-slide Idea Submission deck (docs/)
 tests/                  pytest suite (generator, NCC index alignment, accuracy)
 results/                report.md, metrics.json, plots, failure figure
 data/demo/              a small pre-generated example dataset
-docs/                   PDF write-up
+CITATIONS.md            2-3 references per design choice (device + imaging + algo)
+docs/                   Idea Submission slide deck + technical PDF write-up
 ```
 
 ## Ground-truth convention
@@ -117,5 +138,16 @@ python -m pytest tests/ -q      # 11 tests: shapes, GT convention, NCC index
 The imaging stages follow standard SEM references: Goldstein et al.,
 *Scanning Electron Microscopy and X-ray Microanalysis*; Reimer, *Scanning
 Electron Microscopy*; Postek & Vladar (NIST) on scan distortion; Cazaux on
-charging; Seah & Dench on dose/noise. Full per-stage citations are in the
-`sem_imaging.py` module docstring and the PDF write-up in `docs/`.
+charging; Seah & Dench on dose/noise. Device geometry follows Mandelman et al.
+(DRAM), Auth et al. (FinFET), and the IRDS roadmap; the rotation/scale
+augmentation and FFT-NCC algorithm follow Lewis 1995 and Zitova & Flusser 2003.
+**Every design choice is mapped to 2-3 references in [`CITATIONS.md`](CITATIONS.md)**,
+with a condensed list on the last slide of the Idea Submission deck in `docs/`.
+
+## Honest limitations
+
+The dataset is **synthetic**: it is physically-motivated but not validated against
+real tool data, so absolute error numbers should be read as relative comparisons,
+not a guarantee on hardware. The localizer uses a rigid translation (+ optional
+small rotation/scale) model, so it degrades under strong non-rigid **barrel
+distortion**, which is the documented failure case above.

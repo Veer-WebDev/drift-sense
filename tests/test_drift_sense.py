@@ -56,6 +56,40 @@ def test_presets_exist():
         assert p.kind in ("dram", "finfet")
 
 
+def test_augmentation_records_applied_transform_and_holds_gt():
+    """Rotation/scale augmentation of the reference must be recorded and must
+    NOT move the ground-truth center (GT is defined on the search image)."""
+    rng = np.random.default_rng(5)
+    p = GenerationParams(ref_rotation_deg_range=3.0, ref_scale_jitter=0.05)
+    saw_rot = saw_scale = False
+    for _ in range(8):
+        s = generate_sample("dram_1x", rng, p)
+        assert "applied_rotation_deg" in s and "applied_scale" in s
+        assert abs(s["applied_rotation_deg"]) <= 3.0 + 1e-6
+        assert abs(s["applied_scale"] - 1.0) <= 0.05 + 1e-6
+        assert s["reference_img"].shape == (REF_SIZE_PX, REF_SIZE_PX)
+        gx, gy = s["gt_xy"]
+        assert 0 <= gx <= SEARCH_SIZE_PX and 0 <= gy <= SEARCH_SIZE_PX
+        saw_rot |= abs(s["applied_rotation_deg"]) > 1e-6
+        saw_scale |= abs(s["applied_scale"] - 1.0) > 1e-6
+    assert saw_rot and saw_scale
+
+
+def test_robust_localizer_handles_rotated_scaled_reference():
+    """The multi-scale + multi-angle localizer stays sub-2px on augmented refs."""
+    rng = np.random.default_rng(9)
+    p = GenerationParams(ref_rotation_deg_range=3.0, ref_scale_jitter=0.05,
+                         boundary_bias=0.3)
+    cfg = LocalizeConfig(scales=(0.95, 1.0, 1.05), angles_deg=(-3.0, 0.0, 3.0))
+    errs = []
+    for _ in range(4):
+        s = generate_sample("finfet_10nm", rng, p)
+        r = localize(s["reference_img"], s["search_img"], cfg)
+        gx, gy = s["gt_xy"]
+        errs.append(np.hypot(r.x - gx, r.y - gy))
+    assert np.sum(np.array(errs) <= 2.0) >= 3
+
+
 # --------------------------------------------------------------------------- #
 # NCC index alignment (the bug that was fixed)                                #
 # --------------------------------------------------------------------------- #

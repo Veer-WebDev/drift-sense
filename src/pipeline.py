@@ -73,6 +73,15 @@ class GenerationParams:
                                          # mat/tile boundary (harder localization)
     rotation_deg_range: float = 0.0      # small polygon rotation (0..this), deg
     linewidth_bias_nm_range: float = 0.0 # +/- CD variation applied to reference
+    ref_rotation_deg_range: float = 0.0  # reference-only in-plane rotation
+                                         # (+/- this many deg) about the crop
+                                         # center; models stage/raster rotation
+                                         # between the two captures. GT center is
+                                         # rotation-invariant so it is unchanged.
+    ref_scale_jitter: float = 0.0        # reference-only zoom-ratio error: the
+                                         # reference is rescaled by a factor drawn
+                                         # from 1 +/- this (e.g. 0.03 = +/-3%),
+                                         # modelling magnification miscalibration.
     n_mats: int = 12                     # fine canvas is an n_mats x n_mats grid
                                          # of distinct mats (varied preset+phase)
                                          # so global periodicity is broken and the
@@ -88,6 +97,29 @@ class GenerationParams:
 
 def _to_uint8(img: np.ndarray) -> np.ndarray:
     return (np.clip(img, 0.0, 1.0) * 255.0).astype(np.uint8)
+
+
+def _rescale_keep_size(img: np.ndarray, factor: float) -> np.ndarray:
+    """Zoom ``img`` by ``factor`` about its center, then center-crop or pad back
+    to the original shape. Used for reference-only magnification jitter so the
+    crop center (the ground truth) is preserved."""
+    h, w = img.shape
+    z = zoom(img, factor, order=1).astype(np.float32)
+    zh, zw = z.shape
+    out = np.empty((h, w), dtype=np.float32)
+    if zh >= h:
+        sy = (zh - h) // 2
+        z = z[sy:sy + h, :]
+    if zw >= w:
+        sx = (zw - w) // 2
+        z = z[:, sx:sx + w]
+    zh, zw = z.shape
+    # pad if the rescaled image is smaller than target (factor < 1)
+    py0 = (h - zh) // 2
+    px0 = (w - zw) // 2
+    out[:] = np.pad(z, ((py0, h - zh - py0), (px0, w - zw - px0)), mode="reflect") \
+        if (zh < h or zw < w) else z
+    return out
 
 
 def generate_fine_canvas(
@@ -215,7 +247,25 @@ def generate_sample(
 
     fine = generate_fine_canvas(preset_name, rng, params)
     x0, y0 = _pick_crop_origin(rng, params)
-    crop = fine[y0:y0 + REF_SIZE_PX, x0:x0 + REF_SIZE_PX]
+    crop = fine[y0:y0 + REF_SIZE_PX, x0:x0 + REF_SIZE_PX].astype(np.float32)
+
+    # Reference-only geometric augmentation (rotation + scale), applied about the
+    # crop center so the ground-truth center is preserved. These model the raster
+    # rotation and magnification miscalibration between the reference and search
+    # captures that the localizer must tolerate (see CITATIONS.md).
+    applied_rot = 0.0
+    applied_scale = 1.0
+    if params.ref_rotation_deg_range > 0:
+        applied_rot = float(rng.uniform(-params.ref_rotation_deg_range,
+                                        params.ref_rotation_deg_range))
+        if abs(applied_rot) > 1e-3:
+            crop = rotate(crop, applied_rot, reshape=False, order=1,
+                          mode="reflect").astype(np.float32)
+    if params.ref_scale_jitter > 0:
+        applied_scale = float(rng.uniform(1.0 - params.ref_scale_jitter,
+                                          1.0 + params.ref_scale_jitter))
+        if abs(applied_scale - 1.0) > 1e-4:
+            crop = _rescale_keep_size(crop, applied_scale)
 
     reference_img = _to_uint8(_image_reference_crop(crop, params.ref_noise, ref_rng))
     search_img = _to_uint8(_image_search(fine, params.search_noise, search_rng))
@@ -233,5 +283,7 @@ def generate_sample(
         "gt_xy": (float(gt_x), float(gt_y)),
         "gt_box": gt_box,
         "mat_rects": [],
+        "applied_rotation_deg": applied_rot,
+        "applied_scale": applied_scale,
         "preset": preset_name,
     }

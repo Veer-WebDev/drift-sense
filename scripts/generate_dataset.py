@@ -28,18 +28,41 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 from pipeline import generate_sample, GenerationParams, NoiseParams
 
-PRESETS = ("dram_1x", "dram_dense", "dram_loose",
-           "finfet_10nm", "finfet_7nm", "finfet_14nm")
+DRAM_PRESETS = ("dram_1x", "dram_dense", "dram_loose", "dram_wide",
+                "dram_compact", "dram_legacy")
+FINFET_PRESETS = ("finfet_10nm", "finfet_7nm", "finfet_14nm", "finfet_22nm",
+                  "finfet_28nm", "finfet_45nm")
+
+
+def presets_for_arch(arch: str):
+    if arch == "dram":
+        return DRAM_PRESETS
+    if arch == "finfet":
+        return FINFET_PRESETS
+    # both: interleave so a small --n still covers each family
+    out = []
+    for d, f in zip(DRAM_PRESETS, FINFET_PRESETS):
+        out += [d, f]
+    return tuple(out)
 
 
 def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--n", type=int, default=30)
-    ap.add_argument("--out", default=os.path.join("data", "dataset"))
+    ap = argparse.ArgumentParser(
+        description="Generate synthetic Drift-Sense (reference, search) pairs + ground truth.")
+    ap.add_argument("--arch", choices=("dram", "finfet", "both"), default="both",
+                    help="die architecture style to generate (default: both)")
+    ap.add_argument("--n", type=int, default=30, help="number of pairs")
+    ap.add_argument("--out", default=os.path.join("data", "dataset"),
+                    help="output directory")
     ap.add_argument("--seed", type=int, default=42)
-    ap.add_argument("--boundary-bias", type=float, default=0.3)
+    ap.add_argument("--boundary-bias", type=float, default=0.3,
+                    help="fraction of crops nudged toward mat boundaries (harder)")
+    ap.add_argument("--rotation-deg", type=float, default=3.0,
+                    help="reference-only +/- rotation range in degrees (0 disables)")
+    ap.add_argument("--scale-jitter", type=float, default=0.05,
+                    help="reference-only +/- magnification jitter (0.05 = +/-5%%)")
     ap.add_argument("--noisy", action="store_true",
-                    help="apply the harder 'nominal+' search noise")
+                    help="apply a harder, higher-noise search acquisition")
     ap.add_argument("--preview", action="store_true",
                     help="also write GT-overlay preview PNGs")
     args = ap.parse_args()
@@ -52,6 +75,8 @@ def main():
         prev_dir = os.path.join(args.out, "preview")
         os.makedirs(prev_dir, exist_ok=True)
 
+    presets = presets_for_arch(args.arch)
+
     search_np = None
     if args.noisy:
         search_np = NoiseParams(spot_size_nm=7.0, dose=60.0, detector_sigma=0.035,
@@ -61,8 +86,10 @@ def main():
     rng = np.random.default_rng(args.seed)
     rows = []
     for i in range(args.n):
-        preset = PRESETS[i % len(PRESETS)]
-        kw = dict(boundary_bias=args.boundary_bias)
+        preset = presets[i % len(presets)]
+        kw = dict(boundary_bias=args.boundary_bias,
+                  ref_rotation_deg_range=args.rotation_deg,
+                  ref_scale_jitter=args.scale_jitter)
         if search_np is not None:
             kw["search_noise"] = search_np
         params = GenerationParams(**kw)
@@ -71,8 +98,10 @@ def main():
         Image.fromarray(s["reference_img"]).save(os.path.join(ref_dir, cid + ".png"))
         Image.fromarray(s["search_img"]).save(os.path.join(srch_dir, cid + ".png"))
         gx, gy = s["gt_xy"]; bx, by, bw, bh = s["gt_box"]
-        rows.append([cid, preset, f"{gx:.3f}", f"{gy:.3f}",
-                     f"{bx:.3f}", f"{by:.3f}", f"{bw:.3f}", f"{bh:.3f}"])
+        rows.append([cid, preset,
+                     f"{gx:.3f}", f"{gy:.3f}",
+                     f"{bx:.3f}", f"{by:.3f}", f"{bw:.3f}", f"{bh:.3f}",
+                     f"{s['applied_rotation_deg']:.2f}", f"{s['applied_scale']:.4f}"])
         if args.preview:
             _save_preview(s, os.path.join(prev_dir, cid + ".png"))
         if (i + 1) % 5 == 0 or i + 1 == args.n:
@@ -82,9 +111,10 @@ def main():
     with open(csv_path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["case_id", "preset", "gt_x", "gt_y",
-                    "box_x", "box_y", "box_w", "box_h"])
+                    "box_x", "box_y", "box_w", "box_h",
+                    "applied_rotation_deg", "applied_scale"])
         w.writerows(rows)
-    print(f"wrote {args.n} pairs + {csv_path}")
+    print(f"wrote {args.n} pairs ({args.arch}) + {csv_path}")
 
 
 def _save_preview(sample, path):

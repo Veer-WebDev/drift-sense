@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.pytest_cache/
+_*.txt
+_*.py
+.DS_Store
+*.egg-info/
+.ipynb_checkpoints/

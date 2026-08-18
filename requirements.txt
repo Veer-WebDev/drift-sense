@@ -1,0 +1,10 @@
+numpy>=1.26,<2.0
+scipy>=1.11
+scikit-image>=0.22
+Pillow>=10.0
+matplotlib>=3.8
+pytest>=8.0
+# optional GPU backend for the FFT NCC (CPU works without it):
+torch>=2.2
+# only needed to regenerate the PDF write-up:
+reportlab>=4.0
